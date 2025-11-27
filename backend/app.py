@@ -9,6 +9,8 @@ import joblib
 import os
 import requests
 from datetime import datetime, timedelta
+from unified_prediction import get_unified_prediction
+
 
 app = Flask(__name__)
 CORS(app)
@@ -40,14 +42,18 @@ class CropRecommendationSystem:
     def load_crop_model(self):
         """Load pre-trained crop recommendation model"""
         try:
-            # Try to load pre-trained models
-            if os.path.exists("../frontend/models/xgb_model.joblib"):
-                self.crop_model = joblib.load("../frontend/models/xgb_model.joblib")
-                self.scaler = joblib.load("../frontend/models/scaler.joblib")
-                self.encoder = joblib.load("../frontend/models/encoder.joblib")
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            models_dir = os.path.join(base_dir, 'models')
+            model_path = os.path.join(models_dir, 'xgb_model.pkl')
+            scaler_path = os.path.join(models_dir, 'scaler.pkl')
+            encoder_path = os.path.join(models_dir, 'encoder.pkl')
+
+            if os.path.exists(model_path) and os.path.exists(scaler_path) and os.path.exists(encoder_path):
+                self.crop_model = joblib.load(model_path)
+                self.scaler = joblib.load(scaler_path)
+                self.encoder = joblib.load(encoder_path)
                 return True
             else:
-                # Train new model if pre-trained doesn't exist
                 return self.train_crop_model()
         except Exception as e:
             print(f"Error loading crop model: {e}")
@@ -220,6 +226,8 @@ class CropRecommendationSystem:
 
 # Initialize the system
 crop_system = CropRecommendationSystem()
+crop_system.load_price_data()
+crop_system.load_crop_model()
 
 @app.route('/api/health', methods=['GET'])
 def health_check():
@@ -330,8 +338,12 @@ def get_crop_recommendation():
             if not crop_system.load_crop_model():
                 return jsonify({"error": "Failed to load crop recommendation model"}), 500
         
+        # Define the feature order
+        feature_order = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall']
+        
         # Make prediction
         features_df = pd.DataFrame([features])
+        features_df = features_df[feature_order]  # Enforce column order
         scaled_features = crop_system.scaler.transform(features_df)
         proba = crop_system.crop_model.predict_proba(scaled_features)[0]
         
@@ -340,7 +352,7 @@ def get_crop_recommendation():
         top3_crops = [
             {
                 "crop": crop_system.encoder.inverse_transform([i])[0],
-                "probability": round(proba[i], 3)
+                "probability": float(proba[i])
             } 
             for i in top3_idx
         ]
@@ -364,56 +376,26 @@ def get_price_prediction():
         
         district = data['district']
         
-        # Load price data if not already loaded
-        if crop_system.avg_price is None:
-            if not crop_system.load_price_data():
-                return jsonify({"error": "Failed to load price data"}), 500
+        # Use the improved predict_for_district function with accuracy metrics
+        from price_prediction import predict_for_district
+        predictions = predict_for_district(district)
         
-        def forecast_prices(district, crop):
-            subset = crop_system.avg_price[
-                (crop_system.avg_price['District'] == district) & 
-                (crop_system.avg_price['Crop'] == crop)
-            ]
-            
-            if len(subset) < 2:
-                return [-1]
-            
-            X_train = subset[['Month', 'Year']]
-            y_train = subset['Crop Price (Rs per quintal)']
-            
-            model = LinearRegression()
-            model.fit(X_train, y_train)
-            
-            latest_month = subset[['Month', 'Year']].iloc[-1].copy()
-            forecasted_prices = []
-            
-            for i in range(1, 4):
-                latest_month['Month'] += 1
-                if latest_month['Month'] > 12:
-                    latest_month['Month'] = 1
-                    latest_month['Year'] += 1
-                
-                next_month_data = pd.DataFrame([latest_month], columns=['Month', 'Year'])
-                forecast = model.predict(next_month_data)
-                forecasted_prices.append(round(forecast[0], 2))
-            
-            return forecasted_prices
-        
-        # Get predictions for all crops
+        # Format response for frontend compatibility
         result = {}
-        for crop in crop_system.crops_to_forecast:
-            prices = forecast_prices(district, crop)
-            if prices[0] != -1:
+        for crop, crop_data in predictions.items():
+            if 'predictions' in crop_data and crop_data['predictions'].get('month1', -1) != -1:
                 result[crop] = {
-                    "month1": prices[0],
-                    "month2": prices[1],
-                    "month3": prices[2]
+                    "month1": crop_data['predictions']['month1'],
+                    "month2": crop_data['predictions']['month2'],
+                    "month3": crop_data['predictions']['month3'],
+                    "accuracy": crop_data['accuracy']
                 }
             else:
                 result[crop] = {
                     "month1": "No data",
                     "month2": "No data", 
-                    "month3": "No data"
+                    "month3": "No data",
+                    "accuracy": None
                 }
         
         return jsonify({
@@ -437,6 +419,47 @@ def get_available_districts():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
+@app.route('/unified-predict', methods=['POST'])
+def unified_predict():
+    """Unified prediction endpoint"""
+    data = request.get_json()
+    if not data:
+        return jsonify({"error": "Invalid input"}), 400
+
+    try:
+        # Extract soil and district data from the nested structure
+        soil_data_raw = data.get('soil_data', {})
+        soil_data = {
+            'N': float(soil_data_raw.get('N')),
+            'P': float(soil_data_raw.get('P')),
+            'K': float(soil_data_raw.get('K')),
+            'temperature': float(soil_data_raw.get('temperature')),
+            'humidity': float(soil_data_raw.get('humidity')),
+            'ph': float(soil_data_raw.get('ph')),
+            'rainfall': float(soil_data_raw.get('rainfall'))
+        }
+        district = data.get('district')
+
+        if not district:
+            return jsonify({"error": "District is required"}), 400
+
+        # Get unified prediction
+        recommendation = get_unified_prediction(soil_data, district)
+
+        if recommendation:
+            return jsonify({"recommended_crop": recommendation})
+        else:
+            return jsonify({"message": "No suitable crop found"}), 404
+
+    except (ValueError, TypeError) as e:
+        return jsonify({"error": f"Invalid data format: {e}"}), 400
+    except Exception as e:
+        return jsonify({"error": f"An unexpected error occurred: {e}"}), 500
+
 if __name__ == '__main__':
-    print("Starting Crop Recommendation API...")
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    # Initialize and load all necessary components
+    if crop_system.load_price_data() and crop_system.load_crop_model():
+        print("Crop recommendation system loaded successfully.")
+        app.run(debug=True, host='0.0.0.0', port=5000)
+    else:
+        print("Failed to load crop recommendation system.")

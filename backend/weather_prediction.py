@@ -70,6 +70,7 @@ if __name__ == "__main__":
         'P': 35,
         'K': 25,
         'temperature': 20.5,
+        
         'humidity': 61,
         'ph': 5.5,
         'rainfall': 88

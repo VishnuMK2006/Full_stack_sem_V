@@ -101,6 +101,12 @@ const PricePrediction = () => {
                 <div key={crop} className="prediction-card">
                   <div className="crop-header">
                     <h4>{crop}</h4>
+                    {prices.accuracy && (
+                      <div className="accuracy-badge">
+                        <span className="accuracy-label">Accuracy:</span>
+                        <span className="accuracy-value">{prices.accuracy.accuracy_percentage}%</span>
+                      </div>
+                    )}
                   </div>
                   <div className="price-months">
                     <div className="month-price">
@@ -122,12 +128,14 @@ const PricePrediction = () => {
                       </span>
                     </div>
                   </div>
+                  {prices.accuracy && (
+                    <div className="accuracy-details">
+                      
+                      
+                    </div>
+                  )}
                 </div>
               ))}
-            </div>
-            
-            <div className="prediction-info">
-              <p>💡 <strong>Note:</strong> Prices are predicted in Rs per quintal for the next 3 months</p>
             </div>
           </div>
         )}

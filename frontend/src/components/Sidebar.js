@@ -1,8 +1,14 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import './Sidebar.css';
 
 const Sidebar = ({ activePage, onPageChange, isMobile }) => {
   const navigationItems = [
+    {
+      id: 'dashboard',
+      label: 'Dashboard',
+      icon: '🏠',
+      description: 'Home and overview'
+    },
     {
       id: 'crop-recommendation',
       label: 'Crop Recommendation',
@@ -16,6 +22,20 @@ const Sidebar = ({ activePage, onPageChange, isMobile }) => {
       description: 'Forecast crop prices'
     }
   ];
+
+  const [theme, setTheme] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('app-theme') || 'light';
+    }
+    return 'light';
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('app-theme', theme);
+  }, [theme]);
+
+  const toggleTheme = () => setTheme(prev => prev === 'dark' ? 'light' : 'dark');
 
   return (
     <>
@@ -64,7 +84,20 @@ const Sidebar = ({ activePage, onPageChange, isMobile }) => {
         {/* Footer */}
         <div className="sidebar-footer">
           <div className="footer-info">
-            <p className="footer-text">Powered by AI</p>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="nav-button theme-toggle-btn"
+              title="Toggle light/dark e‑ink theme"
+              style={{ justifyContent: 'flex-start' }}
+            >
+              <span className="nav-icon" aria-hidden>{theme === 'dark' ? '🌞' : '🌙'}</span>
+              <div className="nav-content" style={{ opacity: 1 }}>
+                <span className="nav-label">{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+                <span className="nav-description">Switch theme</span>
+              </div>
+            </button>
+            <p className="footer-text">Powered by Vishnumk~</p>
             <p className="footer-version">v1.0.0</p>
           </div>
         </div>

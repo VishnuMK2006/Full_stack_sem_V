@@ -1,5 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import Lottie from 'lottie-react';
 import './CropRecommendation.css';
+import loadingAnimation from './animations/loading.json';
+import locationAnimation from './animations/location.json';
+import weatherAnimation from './animations/weather.json';
+import plantAnimation from './animations/plant.json';
 
 const CropRecommendation = () => {
   const [formData, setFormData] = useState({
@@ -9,10 +14,12 @@ const CropRecommendation = () => {
     temperature: '',
     humidity: '',
     ph: '',
-    rainfall: ''
+    rainfall: '',
+    district: ''
   });
   
   const [recommendations, setRecommendations] = useState(null);
+  const [unifiedRecommendation, setUnifiedRecommendation] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [location, setLocation] = useState(null);
@@ -20,6 +27,9 @@ const CropRecommendation = () => {
   const [locationError, setLocationError] = useState('');
   const [weatherData, setWeatherData] = useState(null);
   const [forecastDays, setForecastDays] = useState(7);
+  const [activeTab, setActiveTab] = useState('basic');
+
+  const formRef = useRef(null);
 
   // Get user's current location
   const getCurrentLocation = () => {
@@ -49,6 +59,8 @@ const CropRecommendation = () => {
   // Fetch weather data from backend
   const fetchWeatherData = async (lat, lon, days = forecastDays) => {
     try {
+      console.log(lat);
+      console.log(lon);
       const response = await fetch(`http://localhost:5000/api/weather-for-crops?lat=${lat}&lon=${lon}&days=${days}`);
       
       if (!response.ok) {
@@ -86,7 +98,6 @@ const CropRecommendation = () => {
     const newDays = parseInt(e.target.value);
     setForecastDays(newDays);
     
-    // If location mode is active, refetch weather data with new days
     if (useLocation && location) {
       fetchWeatherData(location.lat, location.lon, newDays);
     }
@@ -98,7 +109,6 @@ const CropRecommendation = () => {
       setLocation(null);
       setWeatherData(null);
       setLocationError('');
-      // Reset weather fields
       setFormData(prev => ({
         ...prev,
         temperature: '',
@@ -115,12 +125,12 @@ const CropRecommendation = () => {
     setLoading(true);
     setError('');
     setRecommendations(null);
+    setUnifiedRecommendation(null);
 
     try {
       let requestData;
       
       if (useLocation && location) {
-        // Location-based recommendation
         requestData = {
           lat: location.lat,
           lon: location.lon,
@@ -131,7 +141,12 @@ const CropRecommendation = () => {
           ph: formData.ph || 6.5
         };
       } else {
-        // Manual input recommendation
+        const allFieldsFilled = Object.values(formData).every(value => value.trim() !== '');
+        if (!allFieldsFilled) {
+          setError('Please fill in all fields for manual recommendation.');
+          setLoading(false);
+          return;
+        }
         requestData = formData;
       }
 
@@ -157,250 +172,367 @@ const CropRecommendation = () => {
     }
   };
 
+  const handleUnifiedSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError('');
+    setUnifiedRecommendation(null);
+    setRecommendations(null);
+
+    const { district, ...soilData } = formData;
+    if (!district.trim()) {
+      setError('Please enter a district for unified prediction.');
+      setLoading(false);
+      return;
+    }
+
+    const soilFields = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall'];
+    const allSoilFieldsFilled = soilFields.every(field => formData[field] && formData[field].trim() !== '');
+
+    if (!allSoilFieldsFilled) {
+      setError('Please fill in all soil and weather data fields for unified recommendation.');
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const response = await fetch('http://localhost:5000/unified-predict', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          soil_data: soilData,
+          district: district,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ error: `HTTP error! status: ${response.status}` }));
+        throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
+      }
+
+      const data = await response.json();
+      setUnifiedRecommendation(data);
+
+    } catch (err) {
+      setError(`Failed to get unified recommendation. ${err.message}`);
+      console.error('Unified prediction error:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
-    <div className="form-container">
-        <h2>🌱 Crop Recommendation</h2>
-        <p>Get AI-powered crop recommendations using your current location or manual input</p>
-        
-        {/* Location Toggle */}
-        <div className="location-toggle">
-          <button
-            type="button"
-            onClick={toggleLocationMode}
-            className={`location-btn ${useLocation ? 'active' : ''}`}
-            disabled={loading}
+    <div className="mirror-ui-container">
+      <div className="mirror-glass-panel">
+        <div className="app-header">
+          <div className="header-content">
+            <Lottie 
+              animationData={plantAnimation} 
+              className="header-animation"
+              loop={true}
+            />
+            <div className="header-text">
+              <h1>CropVision</h1>
+              <p>AI-Powered Agricultural Intelligence</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="tab-navigation">
+          <button 
+            className={`tab-button ${activeTab === 'basic' ? 'active' : ''}`}
+            onClick={() => setActiveTab('basic')}
           >
-            {useLocation ? '📍 Using Current Location' : '🌍 Use Current Location'}
+            Basic Analysis
           </button>
+          <button 
+            className={`tab-button ${activeTab === 'unified' ? 'active' : ''}`}
+            onClick={() => setActiveTab('unified')}
+          >
+            Unified Prediction
+          </button>
+        </div>
+
+        {/* Location Section */}
+        <div className="location-section">
+          <div className="location-toggle">
+            <button
+              type="button"
+              onClick={toggleLocationMode}
+              className={`location-toggle-btn ${useLocation ? 'active' : ''}`}
+              disabled={loading}
+            >
+              <Lottie 
+                animationData={locationAnimation} 
+                className="location-animation"
+                loop={useLocation}
+              />
+              <span>{useLocation ? 'Using Location Data' : 'Use My Location'}</span>
+            </button>
+          </div>
+
           {locationError && (
-            <div className="location-error">
-              <p>⚠️ {locationError}</p>
+            <div className="error-message mirror-error">
+              <p>{locationError}</p>
+            </div>
+          )}
+
+          {useLocation && (
+            <div className="forecast-selector">
+              <label>Forecast Period</label>
+              <select
+                value={forecastDays}
+                onChange={handleDaysChange}
+                className="mirror-select"
+                disabled={loading}
+              >
+                <option value={0}>0 Day</option>
+                <option value={1}>1 Day</option>
+                <option value={3}>3 Days</option>
+                <option value={7}>7 Days</option>
+                <option value={10}>10 Days</option>
+                <option value={14}>14 Days</option>
+              </select>
             </div>
           )}
         </div>
 
-        {/* Forecast Days Selection */}
-        {useLocation && (
-          <div className="forecast-days-selector">
-            <label htmlFor="forecast-days">📅 Forecast Period:</label>
-            <select
-              id="forecast-days"
-              value={forecastDays}
-              onChange={handleDaysChange}
-              className="days-dropdown"
-              disabled={loading}
-            >
-              <option value={1}>1 day ahead</option>
-              <option value={3}>3 days ahead</option>
-              <option value={7}>7 days ahead</option>
-              <option value={10}>10 days ahead</option>
-              <option value={14}>14 days ahead</option>
-            </select>
-            <span className="days-note">Select how many days to consider for weather forecasting</span>
-          </div>
-        )}
-
-        {/* Weather Information Display */}
+        {/* Weather Display */}
         {weatherData && (
-          <div className="weather-info">
-            <h3>🌤️ Weather Conditions ({forecastDays}-day forecast)</h3>
-            <div className="weather-grid">
-              <div className="weather-item">
-                <span className="weather-label">Temperature:</span>
-                <span className="weather-value">{weatherData.temperature}°C</span>
+          <div className="weather-display mirror-glass">
+            <Lottie 
+              animationData={weatherAnimation} 
+              className="weather-animation"
+              loop={true}
+            />
+            <div className="weather-stats">
+              <div className="weather-stat">
+                <span className="stat-value">{weatherData.temperature}°C</span>
+                <span className="stat-label">Temperature</span>
               </div>
-              <div className="weather-item">
-                <span className="weather-label">Humidity:</span>
-                <span className="weather-value">{weatherData.humidity}%</span>
+              <div className="weather-stat">
+                <span className="stat-value">{weatherData.humidity}%</span>
+                <span className="stat-label">Humidity</span>
               </div>
-              <div className="weather-item">
-                <span className="weather-label">Rainfall ({forecastDays}-day):</span>
-                <span className="weather-value">{weatherData.rainfall}mm</span>
-              </div>
-              <div className="weather-item">
-                <span className="weather-label">Current:</span>
-                <span className="weather-value">{weatherData.current_weather.description}</span>
+              <div className="weather-stat">
+                <span className="stat-value">{weatherData.rainfall}mm</span>
+                <span className="stat-label">Rainfall</span>
               </div>
             </div>
           </div>
         )}
-        
-        <form onSubmit={handleSubmit} className="recommendation-form">
+
+        <form ref={formRef} onSubmit={activeTab === 'basic' ? handleSubmit : handleUnifiedSubmit} className="mirror-form">
           <div className="form-grid">
-            <div className="form-group">
-              <label htmlFor="N">Nitrogen (N) content:</label>
+            <div className="input-group">
+              <label>Nitrogen (N)</label>
               <input
                 type="number"
-                id="N"
                 name="N"
                 value={formData.N}
                 onChange={handleInputChange}
-                placeholder="e.g., 80"
-                required
+                placeholder="Nitrogen"
                 min="0"
                 max="200"
+                className="mirror-input"
               />
             </div>
 
-            <div className="form-group">
-              <label htmlFor="P">Phosphorus (P) content:</label>
+            <div className="input-group">
+              <label>Phosphorus (P)</label>
               <input
                 type="number"
-                id="P"
                 name="P"
                 value={formData.P}
                 onChange={handleInputChange}
-                placeholder="e.g., 35"
-                required
+                placeholder="Phosphorus"
                 min="0"
                 max="200"
+                className="mirror-input"
               />
             </div>
 
-            <div className="form-group">
-              <label htmlFor="K">Potassium (K) content:</label>
+            <div className="input-group">
+              <label>Potassium (K)</label>
               <input
                 type="number"
-                id="K"
                 name="K"
                 value={formData.K}
                 onChange={handleInputChange}
-                placeholder="e.g., 25"
-                required
+                placeholder="Potassium"
                 min="0"
                 max="200"
+                className="mirror-input"
               />
             </div>
 
-            <div className="form-group">
-              <label htmlFor="temperature">Temperature (°C):</label>
+            <div className="input-group">
+              <label>Temperature (°C)</label>
               <input
                 type="number"
-                id="temperature"
                 name="temperature"
                 value={formData.temperature}
                 onChange={handleInputChange}
-                placeholder="e.g., 20.5"
-                required
+                placeholder="Temperature"
                 min="-10"
                 max="50"
                 step="0.1"
                 disabled={useLocation}
-                className={useLocation ? 'disabled-field' : ''}
+                className={`mirror-input ${useLocation ? 'auto-filled' : ''}`}
               />
-              {useLocation && <span className="field-note">🌍 Auto-filled from weather data</span>}
             </div>
 
-            <div className="form-group">
-              <label htmlFor="humidity">Humidity (%):</label>
+            <div className="input-group">
+              <label>Humidity (%)</label>
               <input
                 type="number"
-                id="humidity"
                 name="humidity"
                 value={formData.humidity}
                 onChange={handleInputChange}
-                placeholder="e.g., 61"
-                required
+                placeholder="Humidity"
                 min="0"
                 max="100"
                 disabled={useLocation}
-                className={useLocation ? 'disabled-field' : ''}
+                className={`mirror-input ${useLocation ? 'auto-filled' : ''}`}
               />
-              {useLocation && <span className="field-note">🌍 Auto-filled from weather data</span>}
             </div>
 
-            <div className="form-group">
-              <label htmlFor="ph">pH level:</label>
+            <div className="input-group">
+              <label>pH Level</label>
               <input
                 type="number"
-                id="ph"
                 name="ph"
                 value={formData.ph}
                 onChange={handleInputChange}
-                placeholder="e.g., 5.5"
-                required
+                placeholder="pH Level"
                 min="0"
                 max="14"
                 step="0.1"
+                className="mirror-input"
               />
             </div>
 
-            <div className="form-group">
-              <label htmlFor="rainfall">Rainfall (mm):</label>
+            <div className="input-group">
+              <label>Rainfall (mm)</label>
               <input
                 type="number"
-                id="rainfall"
                 name="rainfall"
                 value={formData.rainfall}
                 onChange={handleInputChange}
-                placeholder="e.g., 88"
-                required
+                placeholder="Rainfall"
                 min="0"
                 max="1000"
                 disabled={useLocation}
-                className={useLocation ? 'disabled-field' : ''}
+                className={`mirror-input ${useLocation ? 'auto-filled' : ''}`}
               />
-              {useLocation && <span className="field-note">🌍 Auto-filled from weather data (7-day total)</span>}
+            </div>
+
+            <div className="input-group">
+              <label>District</label>
+              <input
+                type="text"
+                name="district"
+                value={formData.district}
+                onChange={handleInputChange}
+                placeholder="Enter your district"
+                className="mirror-input"
+              />
             </div>
           </div>
 
-          <button type="submit" className="submit-button" disabled={loading}>
-            {loading ? 'Getting Recommendations...' : 'Get Crop Recommendations'}
+          <button 
+            type="submit" 
+            className={`mirror-submit-btn ${loading ? 'loading' : ''}`}
+            disabled={loading}
+          >
+            {loading ? (
+              <>
+                <Lottie 
+                  animationData={loadingAnimation} 
+                  className="loading-animation"
+                  loop={true}
+                />
+                Analyzing...
+              </>
+            ) : (
+              `Get ${activeTab === 'basic' ? 'Recommendations' : 'Unified Prediction'}`
+            )}
           </button>
         </form>
 
         {error && (
-          <div className="error-message">
-            <p>❌ {error}</p>
+          <div className="error-message mirror-error">
+            <p>{error}</p>
           </div>
         )}
 
-        {recommendations && (
-          <div className="results-container">
-            <h3>🎯 Recommended Crops</h3>
-            <div className="recommendations-grid">
-              {recommendations.recommendations.map((rec, index) => (
-                <div key={index} className="recommendation-card">
-                  <div className="crop-rank">#{index + 1}</div>
-                  <div className="crop-name">{rec.crop}</div>
-                  <div className="crop-probability">
-                    {(rec.probability * 100).toFixed(1)}% confidence
+        {/* Results Section */}
+        {(recommendations || unifiedRecommendation) && (
+          <div className="results-section mirror-glass">
+            {unifiedRecommendation && (
+              <div className="unified-result">
+                <h3>Optimal Crop</h3>
+                <div className="main-recommendation">
+                  <div className="crop-name">
+                    {unifiedRecommendation.recommended_crop.recommended_crop}
+                  </div>
+                  <div className="confidence-score">
+                    {(unifiedRecommendation.recommended_crop.confidence_score * 100).toFixed(1)}% Confidence
                   </div>
                 </div>
-              ))}
-            </div>
-            
-            {/* Weather Information in Results */}
-            {recommendations.weather_info && (
-              <div className="weather-summary">
-                <h4>🌤️ Weather Data Source:</h4>
-                <div className="weather-source">
-                  <div><strong>Location:</strong> {recommendations.weather_info.location}</div>
-                  <div><strong>Source:</strong> {recommendations.weather_info.weather_source}</div>
-                  {recommendations.weather_info.current_weather && (
-                    <div><strong>Current Conditions:</strong> {recommendations.weather_info.current_weather.description}</div>
-                  )}
-                  {recommendations.weather_info.forecast_summary && (
-                    <div><strong>Forecast Period:</strong> {recommendations.weather_info.forecast_summary.forecast_days} days</div>
-                  )}
+                
+                <div className="recommendation-grid">
+                  <div className="recommendation-card mirror-glass">
+                    <h4>Weather-Based Options</h4>
+                    {unifiedRecommendation.recommended_crop.weather_top3.map(([crop, prob], index) => (
+                      <div key={index} className="crop-item">
+                        <span className="crop-rank">#{index + 1}</span>
+                        <span className="crop-name-small">{crop}</span>
+                        <span className="crop-prob">{(prob * 100).toFixed(1)}%</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="recommendation-card mirror-glass">
+                    <h4>Market Favorable</h4>
+                    {unifiedRecommendation.recommended_crop.market_crops.map((crop, index) => (
+                      <div key={index} className="crop-item">
+                        <span className="crop-bullet">•</span>
+                        <span>{crop}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
-            
-            <div className="input-summary">
-              <h4>📊 Your Input Conditions:</h4>
-              <div className="conditions-grid">
-                <div>N: {recommendations.input_conditions.N}</div>
-                <div>P: {recommendations.input_conditions.P}</div>
-                <div>K: {recommendations.input_conditions.K}</div>
-                <div>Temperature: {recommendations.input_conditions.temperature}°C</div>
-                <div>Humidity: {recommendations.input_conditions.humidity}%</div>
-                <div>pH: {recommendations.input_conditions.ph}</div>
-                <div>Rainfall: {recommendations.input_conditions.rainfall}mm</div>
+
+            {recommendations && (
+              <div className="basic-result">
+                <h3>Recommended Crops</h3>
+                <div className="recommendation-grid">
+                  {recommendations.recommendations.map((rec, index) => (
+                    <div key={index} className="recommendation-card mirror-glass">
+                      <div className="crop-rank-badge">#{index + 1}</div>
+                      <div className="crop-name-main">{rec.crop}</div>
+                      <div className="probability-bar">
+                        <div 
+                          className="probability-fill"
+                          style={{ width: `${rec.probability * 100}%` }}
+                        ></div>
+                      </div>
+                      <div className="probability-text">
+                        {(rec.probability * 100).toFixed(1)}% match
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
+      </div>
     </div>
   );
 };
